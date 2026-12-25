@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>PDF Voice Reader</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 900px; margin: 20px auto; padding: 0 20px; background: #f4f4f9; color: #222; }
+        .card { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 15px; }
+        button { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; background: #007bff; color: #fff; font-weight: bold; }
+        button:hover { background: #0056b3; }
+        #page-display { font-size: 1.2rem; line-height: 1.8; white-space: pre-wrap; max-height: 60vh; overflow-y: auto; padding: 15px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa; }
+        .highlight { background-color: #ffeb3b; color: #000; border-radius: 3px; padding: 0 2px; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h2>PDF Voice Reader</h2>
+        <input type="file" id="pdfFile" accept=".pdf">
+        <button onclick="uploadPDF()">Upload & Load</button>
+        <span id="status" style="margin-left: 10px; color: #555;"></span>
+    </div>
+
+    <div class="card" id="reader-section" style="display:none;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong id="page-info">Page 1 of 1</strong>
+            <div>Speed: <input type="range" id="rate" min="0.5" max="2" value="1" step="0.1"></div>
+        </div>
+        <div class="controls">
+            <button onclick="prevPage()">Prev Page</button>
+            <button onclick="startReading()">Read Aloud</button>
+            <button onclick="pauseReading()">Pause</button>
+            <button onclick="resumeReading()">Resume</button>
+            <button onclick="stopReading()">Stop</button>
+            <button onclick="nextPage()">Next Page</button>
+        </div>
+        <hr style="margin: 15px 0;">
+        <div id="page-display"></div>
+    </div>
+
+    <script>
+        let currentFile = '';
+        let currentPage = 1;
+        let totalPages = 0;
+        let currentText = '';
+        let synth = window.speechSynthesis;
+        let utterance = null;
+
+        async function uploadPDF() {
+            const fileInput = document.getElementById('pdfFile');
+            if (!fileInput.files.length) return alert('Select a PDF first!');
+            const formData = new FormData();
+            formData.append('pdf', fileInput.files[0]);
+            document.getElementById('status').innerText = 'Uploading...';
+            const res = await fetch('/upload', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (data.error) {
+                document.getElementById('status').innerText = data.error;
+                return;
+            }
+            currentFile = data.filename;
+            totalPages = data.total_pages;
+            currentPage = 1;
+            document.getElementById('status').innerText = `Loaded (${totalPages} pages)`;
+            document.getElementById('reader-section').style.display = 'block';
+            loadPage(currentPage);
+        }
+
+        async function loadPage(pageNum, autoRead = false) {
+            stopReading();
+            const res = await fetch(`/get_page/${currentFile}/${pageNum}`);
+            const data = await res.json();
+            currentPage = data.page_num;
+            currentText = data.text || '(No extractable text on this page)';
+            document.getElementById('page-info').innerText = `Page ${currentPage} of ${totalPages}`;
+            document.getElementById('page-display').innerText = currentText;
+            if (autoRead) startReading();
+        }
+
+        function startReading() {
+            stopReading();
+            if (!currentText) return;
+            utterance = new SpeechSynthesisUtterance(currentText);
+            utterance.rate = parseFloat(document.getElementById('rate').value);
+            const display = document.getElementById('page-display');
+
+            utterance.onboundary = (event) => {
+                if (event.name === 'word') {
+                    const start = event.charIndex;
+                    const length = event.charLength || currentText.slice(start).search(/\s|$/);
+                    const before = currentText.slice(0, start);
+                    const word = currentText.slice(start, start + length);
+                    const after = currentText.slice(start + length);
+                    display.innerHTML = `${escapeHtml(before)}<span class="highlight">${escapeHtml(word)}</span>${escapeHtml(after)}`;
+                }
+            };
+
+            utterance.onend = () => {
+                if (currentPage < totalPages) loadPage(currentPage + 1, true);
+            };
+            synth.speak(utterance);
+        }
+
+        function pauseReading() { if (synth.speaking) synth.pause(); }
+        function resumeReading() { if (synth.paused) synth.resume(); }
+        function stopReading() {
+            synth.cancel();
+            document.getElementById('page-display').innerText = currentText;
+        }
+        function nextPage() { if (currentPage < totalPages) loadPage(currentPage + 1); }
+        function prevPage() { if (currentPage > 1) loadPage(currentPage - 1); }
+        function escapeHtml(text) {
+            return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+    </script>
+</body>
+</html>
