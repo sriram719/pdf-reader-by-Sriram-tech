@@ -26,6 +26,7 @@
     <div id="status">Waiting for PDF...</div>
 
     <label for="voiceSelect">Voice:</label> <select id="voiceSelect"></select>
+    <div id="voice-controls" style="margin-top:12px;"><label for="voiceSelect">Voice: </label><select id="voiceSelect"><option value="">Loading voices...</option></select><label style="margin-left:12px;"><input type="checkbox" id="multiVoiceToggle" checked> Multi-voice per line</label></div>
     <div class="controls">
       <button id="playBtn" disabled>Play Page</button>
       <button id="stopBtn" disabled>Stop</button>
@@ -38,19 +39,55 @@
 
   <script>
   const voiceSelect = document.getElementById('voiceSelect');
+  const multiVoiceToggle = document.getElementById('multiVoiceToggle');
+  const playBtn = document.getElementById('playBtn');
+  const stopBtn = document.getElementById('stopBtn');
   let voices = [];
+  let currentText = '';
+  let currentPage = 1;
+  let totalPages = 1;
 
-  function loadVoices() {
+  function populateVoices() {
     const list = window.speechSynthesis.getVoices() || [];
     if (!list.length || !voiceSelect) return;
     voices = list;
+    const prev = voiceSelect.value;
     voiceSelect.innerHTML = voices
       .map((v, i) => `<option value="${i}">${v.name} (${v.lang})</option>`)
       .join('');
+    if (prev && voices[Number(prev)]) voiceSelect.value = prev;
   }
 
-  loadVoices();
-  window.speechSynthesis.onvoiceschanged = loadVoices;
-  setTimeout(loadVoices, 500);
+  populateVoices();
+  window.speechSynthesis.onvoiceschanged = populateVoices;
+  setTimeout(populateVoices, 600);
+
+  function speakText(text) {
+    window.speechSynthesis.cancel();
+    if (!text) return;
+    const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const multi = multiVoiceToggle ? multiVoiceToggle.checked : false;
+    const baseIdx = Number(voiceSelect && voiceSelect.value ? voiceSelect.value : 0);
+    let i = 0;
+
+    function nextLine() {
+      if (i >= lines.length) return;
+      const u = new SpeechSynthesisUtterance(lines[i]);
+      if (voices.length) {
+        const pick = multi ? voices[(baseIdx + i) % voices.length] : voices[baseIdx] || voices[0];
+        u.voice = pick;
+        u.lang = pick.lang;
+      }
+      u.pitch = multi ? (i % 2 === 0 ? 1.15 : 0.85) : 1.0;
+      u.rate = multi ? (i % 2 === 0 ? 1.05 : 0.95) : 1.0;
+      u.onend = () => { i += 1; nextLine(); };
+      u.onerror = () => { i += 1; nextLine(); };
+      window.speechSynthesis.speak(u);
+    }
+    nextLine();
+  }
+
+  if (playBtn) playBtn.addEventListener('click', () => speakText(currentText));
+  if (stopBtn) stopBtn.addEventListener('click', () => window.speechSynthesis.cancel());
 </script>
 
