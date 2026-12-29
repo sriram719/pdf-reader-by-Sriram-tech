@@ -1,11 +1,13 @@
 import os
-import pymupdf
+import tempfile
+import uuid
 from flask import Flask, render_template, request, jsonify
-from werkzeug.utils import secure_filename
+from pypdf import PdfReader
 
 app = Flask(__name__)
-app.config['UPLOAD_FOLDER'] = 'uploads'
-app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024 * 1024
+app.config['MAX_CONTENT_LENGTH'] = 30 * 1024 * 1024
+
+UPLOAD_DIR = tempfile.gettempdir()
 
 @app.route('/')
 def index():
@@ -14,45 +16,52 @@ def index():
 @app.route('/upload', methods=['POST'])
 def upload_pdf():
     if 'pdf' not in request.files:
-        return jsonify({'error': 'No file uploaded'}), 400
+        return jsonify({'error': 'No file part in request'}), 400
 
     file = request.files['pdf']
-    if file.filename == '' or not file.filename.lower().endswith('.pdf'):
-        return jsonify({'error': 'Please upload a valid PDF file'}), 400
+    if file.filename == '':
+        return jsonify({'error': 'No file selected'}), 400
 
-    filename = secure_filename(file.filename)
-    filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+    if not file.filename.lower().endswith('.pdf'):
+        return jsonify({'error': 'Only PDF files are supported'}), 400
 
-    with open(filepath, 'wb') as f:
-        while True:
-            chunk = file.stream.read(4096 * 1024)
-            if not chunk:
-                break
-            f.write(chunk)
+    try:
+        file_id = str(uuid.uuid4())
+        file_path = os.path.join(UPLOAD_DIR, f"{file_id}.pdf")
+        file.save(file_path)
 
-    with pymupdf.open(filepath) as doc:
-        total_pages = len(doc)
+        reader = PdfReader(file_path)
+        return jsonify({
+            'file_id': file_id,
+            'total_pages': len(reader.pages),
+            'filename': file.filename
+        }), 200
+    except Exception as e:
+        return jsonify({'error': f'Failed to read PDF: {str(e)}'}), 500
 
-    return jsonify({'filename': filename, 'total_pages': total_pages})
+@app.route('/page/<file_id>/<int:page_num>', methods=['GET'])
+def get_page_text(file_id, page_num):
+    file_path = os.path.join(UPLOAD_DIR, f"{file_id}.pdf")
+    if not os.path.exists(file_path):
+        return jsonify({'error': 'File expired or not found. Please re-upload.'}), 404
 
-@app.route('/get_page/<filename>/<int:page_num>', methods=['GET'])
-def get_page(filename, page_num):
-    filepath = os.path.join(app.config['UPLOAD_FOLDER'], secure_filename(filename))
-    if not os.path.exists(filepath):
-        return jsonify({'error': 'File not found'}), 404
-
-    with pymupdf.open(filepath) as doc:
-        if page_num < 1 or page_num > len(doc):
+    try:
+        reader = PdfReader(file_path)
+        if page_num < 1 or page_num > len(reader.pages):
             return jsonify({'error': 'Page out of range'}), 400
 
-        page = doc[page_num - 1]
-        text = page.get_text("text", sort=True)
+        text = ' '.join((reader.pages[page_num - 1].extract_text() or '').split())
+        if not text:
+            return jsonify({
+                'page': page_num,
+                'text': '',
+                'warning': 'No selectable text found on this page (it may be an image/scanned page).'
+            }), 200
 
-    return jsonify({
-        'page_num': page_num,
-        'total_pages': len(doc),
-        'text': text.strip()
-    })
+        return jsonify({'page': page_num, 'text': text}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=False)
