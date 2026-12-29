@@ -21,7 +21,7 @@
     <form id="uploadForm">
       <input type="file" id="pdfInput" name="pdf" accept=".pdf" required>
       <button type="submit" id="uploadBtn">Upload PDF</button>
-    </form>
+    </forme
 
     <div id="status">Waiting for PDF...</div>
 
@@ -36,83 +36,20 @@
   </div>
 
   <script>
-    const uploadForm = document.getElementById('uploadForm');
-    const pdfInput = document.getElementById('pdfInput');
-    const uploadBtn = document.getElementById('uploadBtn');
-    const statusEl = document.getElementById('status');
-    const textBox = document.getElementById('text-box');
-    const playBtn = document.getElementById('playBtn');
-    const stopBtn = document.getElementById('stopBtn');
-    const prevBtn = document.getElementById('prevBtn');
-    const nextBtn = document.getElementById('nextBtn');
+  const voiceSelect = document.getElementById('voiceSelect');
+  let voices = [];
 
-    let fileId = null, totalPages = 0, currentPage = 1, currentText = '';
+  function loadVoices() {
+    const list = window.speechSynthesis.getVoices() || [];
+    if (!list.length || !voiceSelect) return;
+    voices = list;
+    voiceSelect.innerHTML = voices
+      .map((v, i) => `<option value="${i}">${v.name} (${v.lang})</option>`)
+      .join('');
+  }
 
-    uploadForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (!pdfInput.files.length) return;
+  loadVoices();
+  window.speechSynthesis.onvoiceschanged = loadVoices;
+  setTimeout(loadVoices, 500);
+</script>
 
-      const formData = new FormData();
-      formData.append('pdf', pdfInput.files[0]);
-
-      statusEl.textContent = 'Uploading PDF...';
-      uploadBtn.disabled = true;
-
-      try {
-        const res = await fetch('/upload', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Upload failed');
-
-        fileId = data.file_id;
-        totalPages = data.total_pages;
-        currentPage = 1;
-        statusEl.textContent = `Uploaded: ${data.filename} (${totalPages} pages)`;
-        await loadPage(currentPage);
-      } catch (err) {
-        statusEl.textContent = `Error: ${err.message}`;
-      } finally {
-        uploadBtn.disabled = false;
-      }
-    });
-
-    async function loadPage(pageNum) {
-      window.speechSynthesis.cancel();
-      statusEl.textContent = `Loading page ${pageNum} of ${totalPages}...`;
-
-      try {
-        const res = await fetch(`/page/${fileId}/${pageNum}`);
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to load page');
-
-        currentPage = data.page;
-        currentText = data.text || '';
-        textBox.textContent = currentText || data.warning || 'No text on this page.';
-        statusEl.textContent = `Page ${currentPage} of ${totalPages}`;
-
-        playBtn.disabled = !currentText;
-        stopBtn.disabled = false;
-        prevBtn.disabled = currentPage <= 1;
-        nextBtn.disabled = currentPage >= totalPages;
-      } catch (err) {
-        statusEl.textContent = `Error: ${err.message}`;
-      }
-    }
-
-    playBtn.addEventListener('click', () => {
-      if (!currentText) return;
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(currentText);
-      utterance.onend = () => {
-        if (currentPage < totalPages) {
-          loadPage(currentPage + 1).then(() => playBtn.click());
-        }
-      };
-      window.speechSynthesis.speak(utterance);
-    });
-
-    stopBtn.addEventListener('click', () => window.speechSynthesis.cancel());
-    prevBtn.addEventListener('click', () => { if (currentPage > 1) loadPage(currentPage - 1); });
-    nextBtn.addEventListener('click', () => { if (currentPage < totalPages) loadPage(currentPage + 1); });
-  </script>
-</body>
-</html>
